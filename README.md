@@ -4,20 +4,24 @@
   <p>给两个人的微信心愿小店。把「今晚一起散步吧」寄成一张小票，等对方接单。</p>
   <a href="https://github.com/FanboZhao/petit-love-miniprogram/actions/workflows/checks.yml"><img src="https://github.com/FanboZhao/petit-love-miniprogram/actions/workflows/checks.yml/badge.svg" alt="自动检查"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-a66857" alt="MIT License"></a>
-  <p><a href="#快速体验">快速体验</a> · <a href="docs/微信扫码预览起步.md">微信预览</a> · <a href="docs/微信双人模式配置.md">双人部署</a> · <a href="#参与开发">参与开发</a></p>
+  <p><a href="https://zhaofanbo.com/petit-love-miniprogram/"><strong>♡ 在线体验 ↗</strong></a> · <a href="#本地运行">本地运行</a> · <a href="docs/微信扫码预览起步.md">微信预览</a> · <a href="docs/微信双人模式配置.md">双人部署</a> · <a href="#参与开发">参与开发</a></p>
 </div>
 
-![浏览器预览，从左到右为挑选心愿、收到小票和查看双方留言](docs/images/preview.png)
-
-## 两个人怎么玩
-
-| 挑选心愿 | 寄出小票 | 接单与签收 |
-| --- | --- | --- |
-| 五类菜单有 28 个默认心愿。按心情挑、随机抽，或写一件只有你们懂的事。 | 选规格、时间和数量，再附一句悄悄话。没写完的心愿会保留在本机。 | 店长回复后，点单的人可以签收并留言。两个人都能回看当时的心愿和回复。 |
-
-在「小宇宙」里，店长可以改店名、昵称、相恋日期和公告，也可以给菜单加上你们自己的约定。
+[![点击在线体验偏爱来信。图中从左到右为挑选心愿、收到小票和查看双方留言。](docs/images/preview.png)](https://zhaofanbo.com/petit-love-miniprogram/)
 
 ## 快速体验
+
+[打开在线小店](https://zhaofanbo.com/petit-love-miniprogram/)，不用登录或安装微信。一个人就可以体验两种角色。
+
+1. **挑选心愿**　点开「抱抱充电站」，选好规格加入心愿篮。菜单有 5 个分类、28 个默认心愿。也可以随机抽一个，或写下自己的愿望。
+2. **寄出小票**　点「打包偏爱」，选好时间、写下悄悄话。寄出后点「切到店长接单」，给刚才的心愿写一条回复。
+3. **签收留念**　接单后，在「偏爱存档」点「切回宝贝签收」，留下小心情。小票会保留双方的留言。
+
+点击页面右上角的角色名也可以切换视角。在「小宇宙」里，店长可以改昵称、公告和菜单。
+
+> 网页演示只使用当前浏览器，不会把心愿发送给别人。共享设备上可在「小宇宙 → 重置体验」清除记录。若浏览器无法保存数据，页面会标注「临时体验」，刷新后本次更改会丢失。两台手机共享订单请使用[微信双人模式](docs/微信双人模式配置.md)。
+
+## 本地运行
 
 用 Python 3 启动网页预览，无需安装 npm 依赖，也无需微信账号。
 
@@ -27,9 +31,7 @@ cd petit-love-miniprogram
 python3 scripts/serve.py 4173
 ```
 
-打开 [本机预览](http://127.0.0.1:4173/preview/)，试着点一份「抱抱充电站」。在「小宇宙 → 切换体验视角」切到店长，去「偏爱存档」接单。切回宝贝视角就能签收。
-
-> 上图来自浏览器预览。预览数据保存在当前浏览器中，与微信端相互独立。
+打开 [本机预览](http://127.0.0.1:4173/preview/)。本机预览与线上演示的数据互相独立。
 
 ## 在微信里运行
 
@@ -65,9 +67,12 @@ cp -n config/miniprogram.js miniprogram/config.js
 ```sh
 npm test
 npm run check
+npm run build:pages
 ```
 
-推送和提交拉取请求时，GitHub Actions 会运行上述检查。微信原生编译和双设备联调请按[真机验收步骤](docs/微信双人模式配置.md#6-真机验收)单独验证。
+`npm run build:pages` 会重新生成 `artifacts/pages/`，其中仅包含演示使用的网页、样式、共享脚本和插画。推送或发起拉取请求时，[GitHub Actions](.github/workflows/checks.yml) 会执行上述检查和构建。本仓库的 `main` 分支通过检查后会自动更新 GitHub Pages。
+
+微信原生编译和双设备联调请按[真机验收步骤](docs/微信双人模式配置.md#6-真机验收)单独验证。
 
 ## 许可
 
