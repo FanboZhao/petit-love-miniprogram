@@ -123,12 +123,13 @@
       footer = button('知道啦','close',undefined,'primary full');
     }
     title = v.sheetTitle || title;
-    return `<div class="overlay"><button type="button" class="overlay-dismiss" data-action="close" aria-label="关闭弹窗"></button><section class="sheet" role="dialog" aria-modal="true" aria-label="${e(title)}"><div class="sheet-handle"></div><div class="sheet-header"><h2 class="sheet-title" style="margin:0;font-weight:500">${title}</h2>${button('×','close',undefined,'close-button',' aria-label="关闭弹窗"'+disabled)}</div><div class="sheet-scroll">${body}</div>${footer?`<div class="sheet-footer">${footer}</div>`:''}</section></div>`;
+    return `<div class="overlay"><button type="button" class="overlay-dismiss" data-action="close" tabindex="-1" aria-hidden="true"></button><section class="sheet" role="dialog" aria-modal="true" aria-label="${e(title)}"><div class="sheet-handle"></div><div class="sheet-header"><h2 class="sheet-title" style="margin:0;font-weight:500">${title}</h2>${button('×','close',undefined,'close-button',' aria-label="关闭弹窗"'+disabled)}</div><div class="sheet-scroll">${body}</div>${footer?`<div class="sheet-footer">${footer}</div>`:''}</section></div>`;
   }
   function render(v) {
     roleButton.textContent = (v.isOwner ? '店长' : '宝贝') + ' ⇄';
     roleButton.setAttribute('aria-label', v.isOwner ? '当前为店长，切换到宝贝视角' : '当前为宝贝，切换到店长视角');
     roleButton.disabled = v.loading || v.busy || !!v.sheet;
+    const focusedButton = document.activeElement?.closest('.sheet button');
     const previousScroll = root.querySelector('.content')?.scrollTop || 0;
     const previousScreen = root.dataset.screen;
     const previousSheetScroll = root.querySelector('.sheet-scroll')?.scrollTop || 0;
@@ -138,7 +139,13 @@
     root.innerHTML = `<div class="content"${inert}>${v.loading?'<div class="loading">正在打开你们的小店…</div>':v.error?`<div class="error-panel">${e(v.error)}${button('再试一次','init',undefined,'text-button full')}</div>`:v.screen==='menu'?menu(v):v.screen==='orders'?orders(v):shop(v)}</div>${v.screen==='menu'&&!v.loading?`<div class="cart-dock"${inert}><span class="cart-heart">♡</span>${button(`<div class="cart-title">${v.total?`已经挑好 ${v.total} 份偏爱`:'今日偏爱尚未装袋'}</div><div class="cart-hint">${v.total?'点这里看看，再写一句悄悄话':'随便点，这里没有标准答案'}</div>`,'openCart',undefined,'cart-summary')}${button('打包偏爱 →','checkout',undefined,'primary small',v.total?'':' disabled')}</div>`:''}<nav class="tabbar" aria-label="主要导航"${inert}>${[['menu','♡','点一点'],['orders','▤','偏爱存档'],['shop','⌂','小宇宙']].map(([id,icon,label])=>button(`<span class="tab-symbol" aria-hidden="true">${icon}</span><span class="tab-label">${label}${id==='orders'&&v.pendingCount?'<span class="tab-dot"></span>':''}</span>`,'navigate',id,'tab'+(v.screen===id?' active':''),` aria-current="${v.screen===id?'page':'false'}"`)).join('')}</nav>${sheet(v)}`;
     root.querySelector('.content').scrollTop = previousScreen === v.screen ? previousScroll : 0;
     if (root.querySelector('.sheet-scroll') && currentSheet === v.sheet?.type) root.querySelector('.sheet-scroll').scrollTop = previousSheetScroll;
-    if (v.sheet && currentSheet !== v.sheet.type) root.querySelector('.sheet .close-button')?.focus({preventScroll:true});
+    if (v.sheet) {
+      // Rendering replaces the controls. Keep Tab and Escape inside the current dialog.
+      const sameAction = button => ['action', 'a', 'b'].every(key => button.dataset[key] === focusedButton.dataset[key]);
+      const replacement = currentSheet === v.sheet.type && focusedButton &&
+        [...root.querySelectorAll('.sheet button:not(:disabled)')].find(sameAction);
+      (replacement || root.querySelector('.sheet .close-button'))?.focus({ preventScroll: true });
+    }
     currentSheet = v.sheet?.type || '';
   }
   const controller = window.loveApp = window.LovePresenter.create(repository,render,notify,{storage,mode:'local'});
