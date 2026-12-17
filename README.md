@@ -51,6 +51,12 @@ cp -n config/miniprogram.js miniprogram/config.js
 
 AppID 和云环境配置请保留在本机，勿将 AppSecret 写入客户端。`python3 scripts/package-wechat.py` 生成的导入包包含本机配置，请勿公开上传。
 
+### 微信双向提醒（可选）
+
+[配置订阅消息模板](docs/微信双人模式配置.md#7-微信双向提醒可选)后，店长在「小宇宙」订阅第一单。宝贝寄出心愿时可以选择「接单后微信提醒我」，店长接单时可以选择「下一单微信提醒我」。点击微信服务通知即可打开对应小票。
+
+一次性订阅只提醒一次，连续下单可能漏掉后续提醒。两边都能关闭订阅请求。网页演示和微信本机模式不会发送通知。
+
 ## 参与开发
 
 网页和微信小程序共用[订单规则](miniprogram/lib/core.js)与[交互逻辑](miniprogram/lib/presenter.js)。云函数通过微信上下文识别用户，按请求编号对订单去重。
@@ -59,7 +65,7 @@ AppID 和云环境配置请保留在本机，勿将 AppSecret 写入客户端。
 | --- | --- |
 | [miniprogram/](miniprogram/) | 原生界面、插画、共享逻辑、本地和云端数据接口 |
 | [preview/](preview/) | 浏览器界面、角色切换和本机存储 |
-| [cloudfunctions/loveApi/](cloudfunctions/loveApi/) | 邀请码绑定、角色权限、菜单和订单事务 |
+| [cloudfunctions/loveApi/](cloudfunctions/loveApi/) | 邀请码绑定、角色权限、订单事务和微信双向提醒 |
 | [tests/](tests/) | 订单流程、草稿恢复、云函数和微信页面模拟测试 |
 
 ### 检查与发布

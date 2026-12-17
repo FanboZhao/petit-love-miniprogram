@@ -60,6 +60,15 @@
       finally { s.busy = false; emit(); }
     }
     async function reload() { s.model = await repository.load(); s.error = ''; }
+    async function actionReminder(notice) {
+      if (s.mode !== 'cloud' || !notice || !notice.templateId || notice.active || !options.requestActionNotice) return '';
+      try {
+        return await options.requestActionNotice(notice.templateId) ? notice.templateId : '';
+      } catch (_) {
+        notify('本次未能订阅微信提醒，小票照常处理');
+        return '';
+      }
+    }
     const methods = {
       state: () => view(),
       init: () => run(async () => {
@@ -67,6 +76,20 @@
         s.loading = false;
       }),
       refresh: () => run(reload),
+      subscribeOrder: () => run(async () => {
+        const notice = s.model.orderNotice;
+        if (s.mode !== 'cloud' || s.model.role !== 'owner' || !notice || (notice.active && !notice.longTerm)) return;
+        const accepted = await options.requestNotice(notice.templateId);
+        if (!accepted) return notify('未订阅，可在微信小程序设置中允许通知');
+        s.model.orderNotice = await repository.subscribeOrder(notice.templateId);
+        notify(notice.longTerm ? '已开启新单提醒' : '下一份心愿会提醒你');
+      }),
+      openNotice: id => {
+        if (s.mode !== 'cloud' || !['guest','owner'].includes(s.model.role) || !s.model.orders.some(o => o.id === id)) return;
+        s.screen = 'orders';
+        s.orderFilter = 'all';
+        methods.openOrder(id);
+      },
       navigate: screen => { if (!['menu','orders','shop'].includes(screen)) return; s.screen = screen; s.sheet = null; emit(); },
       category: id => { if (!core.categories.some(c => c.id === id)) return; s.category = id; s.mood = ''; emit(); },
       chooseMood: id => { const mood = core.moods.find(m=>m.id===id); if (!mood) return; s.mood = id; s.category = mood.category; emit(); },
@@ -149,7 +172,9 @@
           if (!Number.isFinite(date.getTime()) || date.getTime() < Date.now()) throw new Error('选一个未来的时间，再把心愿交给我');
           when = s.draft.customWhen.replace('T', ' ');
         }
-        const order = await repository.createOrder(Object.assign({}, s.draft, { when }));
+        const draft = Object.assign({}, s.draft, { when });
+        const reminderId = await actionReminder(s.model.acceptNotice);
+        const order = await repository.createOrder(draft, reminderId);
         // The confirmed receipt is authoritative even if the next sync fails.
         s.model.orders = [order, ...s.model.orders.filter(item => item.id !== order.id)];
         s.draft = freshDraft();
@@ -159,7 +184,15 @@
         persist();
       }),
       openOrder: id => { s.sheet = { type: 'order', orderId: id, reply: '', feedback: '' }; emit(); },
-      accept: id => run(async () => { await repository.updateOrder(id, 'accepted', s.sheet.reply); await reload(); s.sheet = null; notify('接单啦，记得把偏爱送达 ♡'); }),
+      accept: id => run(async () => {
+        const reply = s.sheet.reply;
+        const reminderId = await actionReminder(s.model.orderNotice);
+        const updated = await repository.updateOrder(id, 'accepted', reply, reminderId);
+        s.model.orders = s.model.orders.map(order => order.id === id ? updated : order);
+        if (reminderId) s.model.orderNotice.active = true;
+        s.sheet = null;
+        notify('接单啦，记得把偏爱送达 ♡');
+      }),
       complete: id => run(async () => { await repository.updateOrder(id, 'completed', s.sheet.feedback); await reload(); s.sheet = null; notify('这份开心，已经收藏好啦 ♡'); }),
       askCancel: id => { s.sheet = { type: 'cancel', orderId: id }; emit(); },
       cancel: id => run(async () => { await repository.updateOrder(id, 'cancelled'); await reload(); s.sheet = null; notify('这次先放下，下次再一起完成'); }),

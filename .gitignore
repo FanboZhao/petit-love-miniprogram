@@ -5,6 +5,7 @@ project.private.config.json
 artifacts/
 /project.config.json
 /miniprogram/config.js
+/cloudfunctions/loveApi/order-notice.json
 .env
 .env.*
 *.pem

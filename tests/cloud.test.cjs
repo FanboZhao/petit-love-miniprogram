@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 const core = require('../miniprogram/lib/core');
-function harness() {
+function harness(template, send) {
   let openid = 'owner'; const tables = new Map(); let queue = Promise.resolve();
   const copy = value => JSON.parse(JSON.stringify(value));
   function collection(name) {
@@ -19,15 +19,114 @@ function harness() {
   }
   const db={ collection, command:{gt:value=>({gt:value})}, runTransaction:fn=>{const current=queue.then(()=>fn(db));queue=current.catch(()=>{});return current;} };
   const cloud={ init:()=>{},DYNAMIC_CURRENT_ENV:'test',database:()=>db,getWXContext:()=>({OPENID:openid}) };
-  const sandbox={exports:{},console:{error:()=>{}},require:name=> name==='wx-server-sdk'?cloud:name==='./core'?core:require(name)};
+  cloud.openapi = { subscribeMessage: { send } };
+  const modules = {
+    'wx-server-sdk': cloud, './core': core, './notice': require('../cloudfunctions/loveApi/notice'),
+    fs: { existsSync: () => !!template }, './order-notice.json': template
+  };
+  const sandbox={exports:{},__dirname:'.',console:{error:()=>{}},require:name=>modules[name] || require(name)};
   vm.runInNewContext(fs.readFileSync(require.resolve('../cloudfunctions/loveApi/index.js'),'utf8'),sandbox);
   return { call:async(user,action,data={})=>{openid=user;return sandbox.exports.main({action,...data});}, tables, hash:v=>crypto.createHash('sha256').update(v).digest('hex') };
 }
 const draft=()=>({requestId:core.uid('request'),items:[{productId:'hug',option:'抱紧一点',quantity:1}],when:'今晚陪我',note:'测试心愿'});
+const reminder = { templateId: 'test-only', longTerm: false, fields: { thing1: 'title', number3: 'number', time7: 'time' } };
+
+test('acceptance notifies the requesting guest once and renews the next owner reminder', async () => {
+  const sent = [];
+  const h = harness(reminder, async msg => { sent.push(msg); return {errCode:0}; });
+  const guest = 'private-guest-id', owner = 'private-owner-id';
+  const code = (await h.call(owner, 'createPair')).data.binding.inviteCode;
+  const joined = await h.call(guest, 'joinPair', {code});
+  const reminderId = joined.data.acceptNotice.templateId;
+  await h.call(owner, 'subscribeOrder', {templateId: reminderId});
+  const input = { draft: draft(), reminderId, acceptRecipient:'someone-else' };
+  const first = await h.call(guest, 'createOrder', input);
+  const retry = await h.call(guest, 'createOrder', input);
+  const snapshot = await h.call(owner, 'load');
+  const id = first.data.id;
+  const accept = { id, status:'accepted', reminderId, message:'私人回复', touser:'someone-else' };
+  assert.equal((await h.call(guest, 'updateOrder', accept)).ok, false);
+  assert.equal(sent.length, 1);
+  const accepted = await h.call(owner, 'updateOrder', accept);
+  assert.equal(accepted.data.status, 'accepted');
+  assert.equal((await h.call(owner, 'updateOrder', accept)).ok, false);
+  assert.equal(h.tables.get('love_orders').get(id).acceptRecipient, '');
+  assert.equal((await h.call(owner, 'load')).data.orderNotice.active, true);
+  assert.ok(!JSON.stringify([first,retry,snapshot,accepted]).includes(guest));
+  assert.ok(!JSON.stringify(sent).includes(accept.message));
+  assert.equal(sent[1].data.thing1.value, '心愿已接单，等你签收');
+  assert.equal(sent[1].page, 'pages/index/index?orderNotice=' + id);
+  await h.call(guest, 'createOrder', {draft:draft()});
+  await h.call(guest, 'createOrder', {draft:draft()});
+  assert.deepEqual(sent.map(msg=>msg.touser), [owner,guest,owner]);
+});
+
+test('concurrent pending orders do not share consent and cancel clears the recipient', async () => {
+  const sent = [];
+  const h = harness(reminder, async msg => { sent.push(msg); return {errCode:0}; });
+  const code = (await h.call('owner','createPair')).data.binding.inviteCode;
+  await h.call('guest','joinPair',{code});
+  const create = async reminderId => (await h.call('guest','createOrder',{draft:draft(),reminderId})).data.id;
+  const one = await create(reminder.templateId), two = await create(''), three = await create(reminder.templateId);
+  await h.call('owner','updateOrder',{id:two,status:'accepted'});
+  await h.call('guest','updateOrder',{id:one,status:'cancelled'});
+  assert.equal(h.tables.get('love_orders').get(one).acceptRecipient, '');
+  assert.equal(sent.length, 0);
+  await h.call('owner','updateOrder',{id:three,status:'accepted'});
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].page, 'pages/index/index?orderNotice=' + three);
+  assert.equal((await h.call('owner','load')).data.orderNotice.active, false);
+});
+
+test('a one-time reminder only goes to the bound owner after the first committed order', async () => {
+  const sent = [];
+  const h = harness(reminder, async msg => { sent.push(msg); return { errCode: 0 }; });
+  const owner = 'private-owner-id';
+  const code = (await h.call(owner, 'createPair')).data.binding.inviteCode;
+  await h.call('guest', 'joinPair', {code});
+  const input = { templateId: reminder.templateId, touser: 'attacker' };
+  assert.equal((await h.call('guest', 'subscribeOrder', input)).ok, false);
+  assert.equal((await h.call(owner, 'subscribeOrder', { templateId: 'wrong' })).ok, false);
+  assert.equal((await h.call(owner, 'subscribeOrder', input)).data.active, true);
+  assert.equal((await h.call('guest', 'load')).data.orderNotice, null);
+  assert.equal((await h.call('guest', 'createOrder', {draft: {}})).ok, false);
+  assert.equal(sent.length, 0);
+  const order = { draft: draft() };
+  const first = await h.call('guest', 'createOrder', order);
+  const retry = await h.call('guest', 'createOrder', order);
+  assert.equal(first.data.id, retry.data.id);
+  await h.call('guest', 'createOrder', { draft: draft() });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].touser, owner);
+  assert.equal(sent[0].templateId, reminder.templateId);
+  assert.equal(sent[0].miniprogramState, 'trial');
+  assert.equal(sent[0].page, 'pages/index/index?orderNotice=' + first.data.id);
+  assert.equal(sent[0].data.thing1.value, '你有一份新心愿');
+  assert.equal(sent[0].data.number3.value, first.data.number);
+  assert.match(sent[0].data.time7.value, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.ok(!JSON.stringify(sent).includes(order.draft.note));
+  assert.ok(!JSON.stringify([first,retry,await h.call('guest','load')]).includes(owner));
+  assert.equal((await h.call(owner, 'load')).data.orderNotice.active, false);
+});
+
+test('a rejected WeChat send cannot fail checkout or send twice on retry', async () => {
+  let attempts = 0;
+  const h = harness({...reminder, longTerm: true}, async () => { attempts++; throw {errCode: 43101}; });
+  const code = (await h.call('owner', 'createPair')).data.binding.inviteCode;
+  await h.call('guest', 'joinPair', {code});
+  await h.call('owner', 'subscribeOrder', reminder);
+  const input = {draft: draft()};
+  assert.equal((await h.call('guest', 'createOrder', input)).ok, true);
+  assert.equal((await h.call('guest', 'createOrder', input)).ok, true);
+  assert.equal(attempts, 1);
+  assert.equal((await h.call('guest', 'load')).data.orders.length, 1);
+});
 test('cloud binding isolates two people and consumes an invitation exactly once', async () => {
   const h=harness();
   assert.equal((await h.call('stranger','load')).data.role,'unbound');
   const created=await h.call('owner','createPair'); assert.equal(created.ok,true);
+  assert.equal(created.data.orderNotice, null);
+  assert.equal((await h.call('owner','subscribeOrder',reminder)).ok, false);
   const code=created.data.binding.inviteCode;
   assert.equal((await h.call('guest','joinPair',{code})).data.role,'guest');
   assert.equal((await h.call('intruder','joinPair',{code})).ok,false);

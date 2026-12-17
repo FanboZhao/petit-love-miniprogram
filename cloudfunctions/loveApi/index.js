@@ -1,6 +1,8 @@
 const cloud = require('wx-server-sdk');
 const crypto = require('crypto');
 const core = require('./core');
+const notice = require('./notice');
+const template = require('fs').existsSync(__dirname + '/order-notice.json') ? require('./order-notice.json') : null;
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 const db = cloud.database();
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -20,6 +22,11 @@ async function membership(database, uid, allowUnbound = false) {
   if (shop.menuRevision !== core.catalogRevision) shop.catalog = core.upgradeCatalog(shop.catalog, shop.menuRevision);
   return { member, shop, role: shop.ownerId === uid ? 'owner' : 'guest' };
 }
+// Keep the recipient out of every client response, including duplicate submissions.
+function receipt(order) {
+  const { _id, shopId, requesterId, acceptRecipient, acceptTemplate, ...safe } = order;
+  return { ...safe, id: _id || safe.id };
+}
 async function load(uid) {
   const binding = await membership(db, uid, true);
   if (!binding) return Object.assign(core.initialState(), { role: 'unbound' });
@@ -33,7 +40,9 @@ async function load(uid) {
     if (batch.length < 100) break;
     cursor = batch[batch.length - 1]._id;
   }
-  return { version: 1, catalog: shop.catalog, settings: shop.settings, orders: orders.sort((a,b) => b.createdAt - a.createdAt).map(order => { const { shopId, requesterId, _id, ...safe } = order; return Object.assign(safe, { id: _id }); }), role,
+  return { version: 1, catalog: shop.catalog, settings: shop.settings, orders: orders.sort((a,b) => b.createdAt - a.createdAt).map(receipt), role,
+    orderNotice: role === 'owner' ? notice.settings(template, shop) : null,
+    acceptNotice: role === 'guest' && template ? { templateId: template.templateId } : null,
     binding: { paired: !!shop.guestId, inviteCode: role === 'owner' && !shop.guestId && shop.inviteExpiresAt > Date.now() ? shop.inviteCode : '', inviteExpiresAt: shop.inviteExpiresAt || 0 } };
 }
 async function createPair(uid) {
@@ -69,12 +78,24 @@ async function joinPair(uid, rawCode) {
   });
   return load(uid);
 }
-async function dispatch(event, uid) {
+async function dispatch(event, openid) {
+  const uid = userId(openid);
   if (event.action === 'load') return load(uid);
   if (event.action === 'createPair') return createPair(uid);
   if (event.action === 'joinPair') return joinPair(uid, event.code);
-  return db.runTransaction(async tx => {
+  const deadline = Date.now() + 2400;
+  const result = await db.runTransaction(async tx => {
     const { shop, role } = await membership(tx, uid);
+    const subscribed = template && template.templateId && event.reminderId === template.templateId;
+    if (event.action === 'subscribeOrder') {
+      const current = notice.settings(template, shop);
+      if (role !== 'owner') throw new Error('只有店长可以订阅新单提醒');
+      if (!current || current.templateId !== event.templateId) throw new Error('提醒模板已变更，请刷新后重试');
+      await tx.collection('love_shops').doc(shop._id).update({ data: {
+        noticeOwner: openid, noticeTemplate: current.templateId
+      } });
+      return { ...current, active: true };
+    }
     if (event.action === 'saveSettings' || event.action === 'saveMenu') {
       if (role !== 'owner') throw new Error('只有店长可以布置小店');
       const data = event.action === 'saveSettings' ? { settings: core.normalizeSettings(event.settings || {}, shop.settings) } : { catalog: core.validateMenu(event.items), menuRevision: core.catalogRevision };
@@ -87,30 +108,57 @@ async function dispatch(event, uid) {
       if (!/^[a-zA-Z0-9_-]{8,100}$/.test(draft.requestId || '')) throw new Error('小票编号有误，请重新提交');
       const id = hash(uid + ':' + draft.requestId);
       const previous = await doc(tx, 'love_orders', id);
-      if (previous) return Object.assign(previous, { id });
+      if (previous) return { order: receipt(previous) };
       const order = core.buildOrder(shop.catalog, draft, []);
       order.number = String((shop.counter || 0) + 1).padStart(3, '0');
       order.id = id;
-      await tx.collection('love_orders').doc(id).set({ data: Object.assign({}, order, { shopId: shop._id, requesterId: uid }) });
-      await tx.collection('love_shops').doc(shop._id).update({ data: { counter: (shop.counter || 0) + 1 } });
-      return order;
+      const record = { ...order, shopId: shop._id, requesterId: uid };
+      if (subscribed) {
+        record.acceptRecipient = openid;
+        record.acceptTemplate = template.templateId;
+      }
+      await tx.collection('love_orders').doc(id).set({ data: record });
+      const current = notice.settings(template, shop);
+      const recipient = current && current.active && userId(shop.noticeOwner) === shop.ownerId ? shop.noticeOwner : '';
+      const data = { counter: (shop.counter || 0) + 1 };
+      if (recipient && !current.longTerm) data.noticeOwner = '';
+      await tx.collection('love_shops').doc(shop._id).update({ data });
+      return { order, recipient };
     }
     if (event.action === 'updateOrder') {
       if (!/^[a-f0-9]{64}$/.test(event.id || '')) throw new Error('小票编号有误');
       const order = await doc(tx, 'love_orders', event.id);
       if (!order || order.shopId !== shop._id) throw new Error('找不到这张小票');
       const updated = core.transition(order, event.status, role, event.message);
-      await tx.collection('love_orders').doc(event.id).update({ data: { status: updated.status, reply: updated.reply, feedback: updated.feedback, updatedAt: updated.updatedAt } });
-      return Object.assign(updated, { id: event.id });
+      const data = { status: updated.status, reply: updated.reply, feedback: updated.feedback, updatedAt: updated.updatedAt };
+      let recipient = '';
+      if (updated.status === 'accepted') {
+        if (subscribed) {
+          await tx.collection('love_shops').doc(shop._id).update({ data: {
+            noticeOwner: openid, noticeTemplate: template.templateId
+          } });
+        }
+        if (template && order.acceptTemplate === template.templateId && order.acceptRecipient &&
+            order.requesterId === shop.guestId && userId(order.acceptRecipient) === shop.guestId) {
+          recipient = order.acceptRecipient;
+        }
+      }
+      if (order.acceptRecipient) data.acceptRecipient = '';
+      await tx.collection('love_orders').doc(event.id).update({ data });
+      return { order: receipt(updated), recipient };
     }
     throw new Error('暂时不支持这个操作');
   });
+  // Send only after the creation or acceptance transaction has committed.
+  if (event.action !== 'createOrder' && event.action !== 'updateOrder') return result;
+  if (result.recipient) await notice.send(cloud, template, result.recipient, result.order, deadline);
+  return result.order;
 }
 exports.main = async event => {
   try {
     const openid = cloud.getWXContext().OPENID;
     if (!openid) throw new Error('请从微信小程序访问小店');
-    return { ok: true, data: await dispatch(event || {}, userId(openid)) };
+    return { ok: true, data: await dispatch(event || {}, openid) };
   } catch (error) {
     console.error('loveApi:', error.message);
     return { ok: false, error: error.message || '小店打了个盹，请稍后再试' };

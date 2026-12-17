@@ -38,6 +38,7 @@
     <view wx:elif="{{screen === 'orders'}}" class="page-content">
       <view class="row-between"><view class="page-heading">偏爱存档</view><button class="text-button" disabled="{{busy}}" bindtap="act" data-action="refresh">刷新 ↻</button></view>
       <view class="page-subheading">{{isOwner ? '来信已经到站，等你认真接住。' : '这里不存大事，存每一次「我在」。'}}</view>
+      <button wx:if="{{isOwner && !isLocal && model.orderNotice && !model.orderNotice.active}}" class="text-button" disabled="{{busy}}" bindtap="act" data-action="subscribeOrder">{{model.orderNotice.longTerm ? '开启微信新单提醒' : '下一单用微信提醒我'}} →</button>
       <view class="filter-row"><button class="filter {{orderFilter === 'all' ? 'active' : ''}}" bindtap="act" data-action="filter" data-a="all">全部偏爱</button><button class="filter {{orderFilter === 'active' ? 'active' : ''}}" bindtap="act" data-action="filter" data-a="active">正在发生</button><button class="filter {{orderFilter === 'completed' ? 'active' : ''}}" bindtap="act" data-action="filter" data-a="completed">已收好</button><button class="filter {{orderFilter === 'cancelled' ? 'active' : ''}}" bindtap="act" data-action="filter" data-a="cancelled">下次再约</button></view>
       <view wx:for="{{visibleOrders}}" wx:key="id" class="order-card"><view class="order-top"><text class="order-number">LOVE NOTE · {{item.number}}</text><text class="status {{item.status}}">{{item.statusLabel}}</text></view><view class="order-summary"><image class="order-art" src="{{art[item.items[0].icon]}}" mode="aspectFit"/><view><view class="order-name">{{item.firstName}}{{item.total > 1 ? ' 等 ' + item.total + ' 份心愿' : ''}}</view><view class="order-meta">{{item.when}}<view>{{item.dateLabel}}</view></view></view></view><view wx:if="{{item.reply}}" class="order-reply">店长说：{{item.reply}}</view><view wx:if="{{item.feedback}}" class="order-reply">宝贝说：{{item.feedback}}</view><view class="row-between spaced"><button wx:if="{{item.switchLabel}}" class="mini-button" bindtap="act" data-action="switchRole" data-a="{{item.id}}" disabled="{{busy}}">{{item.switchLabel}} →</button><text wx:else class="order-meta">♡ 这份偏爱，有人认真回应</text><button class="text-button" bindtap="act" data-action="openOrder" data-a="{{item.id}}">{{item.canAccept ? '去接单 →' : item.canComplete ? '确认开心 →' : '看看小票 →'}}</button></view></view>
       <view wx:if="{{!visibleOrders.length}}" class="empty"><image class="empty-art" src="{{art.letter}}" mode="aspectFit"/><view class="empty-title">{{orderFilter === 'all' ? '第一封来信，等你乱写' : '这一格快乐还在路上'}}</view><view class="empty-subtitle">抱抱可以点，废话也可以。<view>从一件很小、很想和你一起的事开始。</view></view><button class="secondary" bindtap="act" data-action="navigate" data-a="menu">去挑一个小心愿</button></view>
@@ -47,6 +48,13 @@
       <view class="page-heading">双人小宇宙</view><view class="page-subheading">宇宙再大，也只给你留座。</view>
       <view class="shop-card"><view class="shop-label">TWO HUMANS · ONE LITTLE UNIVERSE</view><view class="shop-names">{{model.settings.nickname}} ♡ {{model.settings.ownerName}}</view><view class="shop-detail">{{togetherDays ? '一起走过的第 ' + togetherDays + ' 天' : '你负责做你，我负责偏爱你。'}}</view><image src="{{art.hero}}" mode="aspectFit"/></view>
       <view class="stats"><view class="stat"><view class="stat-value">{{model.orders.length}}</view><view class="stat-label">寄出的心愿</view></view><view class="stat"><view class="stat-value">{{completedCount}}</view><view class="stat-label">快乐签收</view></view><view class="stat"><view class="stat-value">{{availableCount}}</view><view class="stat-label">在售偏爱</view></view></view>
+      <button wx:if="{{isOwner && !isLocal && model.orderNotice}}" class="setting-row" disabled="{{busy || (model.orderNotice.active && !model.orderNotice.longTerm)}}" bindtap="act" data-action="subscribeOrder">
+        <view>
+          <view class="setting-title">微信新单提醒</view>
+          <view class="setting-detail">{{model.orderNotice.longTerm ? '新心愿寄出后，微信服务通知会提醒你' : '一次提醒一单，接单时可顺便订阅下一单'}}</view>
+        </view>
+        <text class="notice-action">{{model.orderNotice.active ? (model.orderNotice.longTerm ? '重新授权 ›' : '已订阅 ✓') : '去订阅 ›'}}</text>
+      </button>
       <button wx:if="{{isOwner}}" class="setting-row" bindtap="act" data-action="openSettings"><view><view class="setting-title">布置我们的小店</view><view class="setting-detail">修改店名、昵称、相恋日期和今日推荐</view></view><text class="chevron">›</text></button>
       <view wx:else class="setting-row"><view><view class="setting-title">小店里的两个人</view><view class="setting-detail">店长：{{model.settings.ownerName}} · 专属顾客：{{model.settings.nickname}}</view></view><text>♡</text></view>
       <button wx:if="{{isLocal}}" class="setting-row" bindtap="act" data-action="switchRole"><view><view class="setting-title">切换体验视角</view><view class="setting-detail">当前：{{isOwner ? '店长' : '宝贝'}} · 点击切换，体验完整点单流程</view></view><text class="chevron">›</text></button>
@@ -94,6 +102,13 @@
   </scroll-view>
 
   <view class="sheet-footer">
+    <label wx:if="{{!isLocal && ((sheet.type === 'checkout' && model.acceptNotice) || (sheet.type === 'order' && selectedOrder.canAccept && model.orderNotice && !model.orderNotice.active))}}" class="reminder-choice">
+      <view>
+        <view class="reminder-title">{{isOwner ? '下一单微信提醒我' : '接单后微信提醒我'}}</view>
+        <view class="reminder-caption">{{actionReminder ? (isOwner ? '接单时订阅一次新心愿提醒' : '寄出时订阅这张小票的签收提醒') : '已关闭，之后也不再请求订阅'}}</view>
+      </view>
+      <switch checked="{{actionReminder}}" disabled="{{busy}}" bindchange="changeReminder" color="#a9685e" />
+    </label>
     <block wx:if="{{sheet.type === 'product'}}"><button wx:if="{{sheet.surprise}}" class="text-button full" bindtap="act" data-action="randomWish">不急，再抽一个 ↻</button><button class="primary full" bindtap="act" data-action="addProduct">这份偏爱，我要了 ♡</button></block>
     <button wx:elif="{{sheet.type === 'cart'}}" class="primary full" bindtap="act" data-action="checkout">就要这些啦 · {{total}} 份 ♡</button>
     <button wx:elif="{{sheet.type === 'checkout'}}" class="primary full" disabled="{{busy}}" bindtap="act" data-action="submit">{{busy ? '正在投递来信…' : '寄出这份偏爱 ♡'}}</button>

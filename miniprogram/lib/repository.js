@@ -13,8 +13,9 @@ function getRepository() {
     return response.result.data;
   }
   repository = {
-    load: () => call('load'), createOrder: draft => call('createOrder', { draft }),
-    updateOrder: (id, status, message) => call('updateOrder', { id, status, message }),
+    load: () => call('load'), createOrder: (draft, reminderId = '') => call('createOrder', { draft, reminderId }),
+    subscribeOrder: templateId => call('subscribeOrder', { templateId }),
+    updateOrder: (id, status, message, reminderId = '') => call('updateOrder', { id, status, message, reminderId }),
     saveSettings: settings => call('saveSettings', { settings }), saveMenu: items => call('saveMenu', { items }),
     createPair: () => call('createPair'), joinPair: code => call('joinPair', { code }),
     setRole: async () => { throw new Error('双人模式的身份由绑定关系决定'); }
