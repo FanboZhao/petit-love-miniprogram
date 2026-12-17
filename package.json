@@ -4,6 +4,7 @@
   "private": true,
   "description": "偏爱来信 · 微信双人心愿点单小程序",
   "scripts": {
+    "build:pages": "node scripts/build-pages.cjs",
     "preview": "python3 scripts/serve.py 4173",
     "test": "node --test tests/*.test.cjs",
     "check": "node scripts/check.cjs",

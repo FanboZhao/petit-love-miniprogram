@@ -3,7 +3,29 @@
   const root = document.getElementById('app');
   const toast = document.getElementById('toast');
   const art = window.LoveArt;
-  const storage = { get: key => { const value = localStorage.getItem(key); return value ? JSON.parse(value) : null; }, set: (key,value) => localStorage.setItem(key, JSON.stringify(value)) };
+  const roleButton = document.getElementById('role');
+  const resetDialog = document.getElementById('reset-dialog');
+  const demoKeys = new Set();
+  let temporary = false;
+  function useTemporaryStorage() {
+    if (temporary) return;
+    temporary = true;
+    document.getElementById('demo-mode').textContent = '临时体验';
+    document.querySelector('.preview-caption').textContent = '浏览器无法保存数据，刷新后本次更改会丢失';
+  }
+  // Orders and the draft already live in memory. Losing storage must not block checkout.
+  const storage = {
+    get(key) {
+      demoKeys.add(key);
+      try { return JSON.parse(localStorage.getItem(key)); }
+      catch { useTemporaryStorage(); return null; }
+    },
+    set(key, value) {
+      if (temporary) return;
+      try { localStorage.setItem(key, JSON.stringify(value)); }
+      catch { useTemporaryStorage(); }
+    }
+  };
   const repository = core.createLocalRepository(storage);
   const escape = value => String(value === undefined || value === null ? '' : value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   const e = escape;
@@ -31,14 +53,17 @@
   }
   function orders(v) {
     const filters = [['all','全部偏爱'],['active','正在发生'],['completed','已收好'],['cancelled','下次再约']];
-    return `<div class="page-content"><div class="row-between"><div class="page-heading">偏爱存档</div>${button('刷新 ↻','refresh',undefined,'text-button',v.busy?' disabled':'')}</div><div class="page-subheading">${v.isOwner ? '来信已经到站，等你认真接住。' : '这里不存大事，存每一次「我在」。'}</div><div class="filter-row" aria-label="筛选订单">${filters.map(([id,label]) => button(label,'filter',id,'filter'+(v.orderFilter === id ? ' active':''),` aria-pressed="${v.orderFilter === id}"`)).join('')}</div>${v.visibleOrders.length ? v.visibleOrders.map(o => `<article class="order-card"><div class="order-top"><span class="order-number">LOVE NOTE · ${e(o.number)}</span><span class="status ${o.status}">${o.statusLabel}</span></div><div class="order-summary">${image(o.items[0].icon,'order-art',o.firstName)}<div><div class="order-name">${e(o.firstName)}${o.total > 1 ? ` 等 ${o.total} 份心愿` : ''}</div><div class="order-meta">${e(o.when)}<br>${o.dateLabel}</div></div></div>${o.reply ? `<div class="order-reply">店长说：${e(o.reply)}</div>` : ''}${o.feedback ? `<div class="order-reply">宝贝说：${e(o.feedback)}</div>` : ''}<div class="row-between spaced"><span class="order-meta">♡ 这份偏爱，有人认真回应</span>${button(o.canAccept ? '去接单 →' : o.canComplete ? '确认开心 →' : '看看小票 →','openOrder',o.id,'text-button')}</div></article>`).join('') : `<div class="empty">${image('letter','empty-art','小猫在等你的小心愿')}<div class="empty-title">${v.orderFilter === 'all' ? '第一封来信，等你乱写' : '这一格快乐还在路上'}</div><div class="empty-subtitle">${v.orderFilter === 'all' ? '抱抱可以点，废话也可以。<br>从一件很小、很想和你一起的事开始。' : '下一份开心，会在合适的时候出现。'}</div>${button('去挑一个小心愿','navigate','menu','secondary')}</div>`}</div>`;
+    return `<div class="page-content"><div class="row-between"><div class="page-heading">偏爱存档</div>${button('刷新 ↻','refresh',undefined,'text-button',v.busy?' disabled':'')}</div><div class="page-subheading">${v.isOwner ? '来信已经到站，等你认真接住。' : '这里不存大事，存每一次「我在」。'}</div><div class="filter-row" aria-label="筛选订单">${filters.map(([id,label]) => button(label,'filter',id,'filter'+(v.orderFilter === id ? ' active':''),` aria-pressed="${v.orderFilter === id}"`)).join('')}</div>${v.visibleOrders.length ? v.visibleOrders.map(o => `<article class="order-card"><div class="order-top"><span class="order-number">LOVE NOTE · ${e(o.number)}</span><span class="status ${o.status}">${o.statusLabel}</span></div><div class="order-summary">${image(o.items[0].icon,'order-art',o.firstName)}<div><div class="order-name">${e(o.firstName)}${o.total > 1 ? ` 等 ${o.total} 份心愿` : ''}</div><div class="order-meta">${e(o.when)}<br>${o.dateLabel}</div></div></div>${o.reply ? `<div class="order-reply">店长说：${e(o.reply)}</div>` : ''}${o.feedback ? `<div class="order-reply">宝贝说：${e(o.feedback)}</div>` : ''}<div class="row-between spaced">${o.switchLabel ? button(o.switchLabel + ' →','switchRole',o.id,'role-action',v.busy?' disabled':'') : '<span class="order-meta">♡ 这份偏爱，有人认真回应</span>'}${button(o.canAccept ? '去接单 →' : o.canComplete ? '确认开心 →' : '看看小票 →','openOrder',o.id,'text-button')}</div></article>`).join('') : `<div class="empty">${image('letter','empty-art','小猫在等你的小心愿')}<div class="empty-title">${v.orderFilter === 'all' ? '第一封来信，等你乱写' : '这一格快乐还在路上'}</div><div class="empty-subtitle">${v.orderFilter === 'all' ? '抱抱可以点，废话也可以。<br>从一件很小、很想和你一起的事开始。' : '下一份开心，会在合适的时候出现。'}</div>${button('去挑一个小心愿','navigate','menu','secondary')}</div>`}</div>`;
   }
   function shop(v) {
     const s = v.model.settings;
     return `<div class="page-content"><div class="page-heading">双人小宇宙</div><div class="page-subheading">宇宙再大，也只给你留座。</div><div class="shop-card"><div class="shop-label">TWO HUMANS · ONE LITTLE UNIVERSE</div><div class="shop-names">${e(s.nickname)} <span style="color:#bd8d7e">♡</span> ${e(s.ownerName)}</div><div class="shop-detail">${v.togetherDays ? `一起走过的第 ${v.togetherDays} 天` : '你负责做你，我负责偏爱你。'}</div>${image('hero','','小猫的小店')}</div><div class="stats"><div class="stat"><div class="stat-value">${v.model.orders.length}</div><div class="stat-label">寄出的心愿</div></div><div class="stat"><div class="stat-value">${v.completedCount}</div><div class="stat-label">快乐签收</div></div><div class="stat"><div class="stat-value">${v.model.catalog.filter(p=>p.available).length}</div><div class="stat-label">在售偏爱</div></div></div>
       ${button(`<div><div class="setting-title">${v.isOwner ? '布置我们的小店' : '小店里的两个人'}</div><div class="setting-detail">${v.isOwner ? '修改店名、昵称、相恋日期和今日推荐' : '店长：'+e(s.ownerName)+' · 专属顾客：'+e(s.nickname)}</div></div><span class="chevron">›</span>`,'openSettings',undefined,'setting-row')}
       ${button(`<div><div class="setting-title">${v.isLocal ? '切换体验视角' : '两个人的专属绑定'}</div><div class="setting-detail">${v.isLocal ? '当前：'+(v.isOwner?'店长':'宝贝')+' · 点击切换，体验完整点单流程' : v.model.binding && v.model.binding.paired ? '已经绑定，只对你们开放' : '邀请对方，一起开启小店'}</div></div><span class="chevron">›</span>`,v.isLocal?'switchRole':'openPair',undefined,'setting-row')}
-      ${v.isLocal ? '<div class="mode-note">本机体验：心愿保存在这个浏览器里。微信双人模式配置好后，两部手机就能共享小店。</div>' : ''}
+      <div class="mode-note">
+        <span>${temporary ? '临时体验，刷新后本次更改会丢失。' : '数据仅保存在这个浏览器里，不会发送给对方。'}</span>
+        ${button('重置体验','resetDemo',undefined,'text-button')}
+      </div>
       ${v.isOwner ? `<div class="manage-header"><span class="section-title">给偏爱上新</span>${button('+ 写一道新心愿','openEdit','','text-button')}</div>${v.model.catalog.map(p=>`<div class="manage-item">${image(p.icon,'manage-image',p.name)}<div class="manage-name">${e(p.name)}${!p.available?'<div class="setting-detail">暂时休息中</div>':''}</div>${button('编辑','openEdit',p.id,'mini-button')}${button(p.available?'休息':'上架','toggleProduct',p.id,'mini-button'+(!p.available?' muted':''))}</div>`).join('')}` : ''}
       </div>`;
   }
@@ -68,7 +93,11 @@
     } else if (s.type === 'success' && v.selectedOrder) {
       title = '来信已经投递';
       body = `<div class="success-icon">♡</div><div class="success-heading">宇宙收到你的信啦</div><div class="success-subheading">小小愿望已经出发，<br>下一站，是一个认真回应你的人。</div>${receipt(v,v.selectedOrder)}`;
-      footer = button('收好这封偏爱来信','close',undefined,'primary full');
+      const order = v.selectedOrder;
+      footer = order.switchLabel
+        ? button(order.switchLabel + ' →','switchRole',order.id,'primary full',disabled) +
+          button('收好这封偏爱来信','close',undefined,'text-button full',disabled)
+        : button('收好这封偏爱来信','close',undefined,'primary full');
     } else if (s.type === 'order' && v.selectedOrder) {
       const o = v.selectedOrder; title = '专属心愿小票'; body = receipt(v,o);
       if (o.reply) body += `<div class="order-reply">店长说：${e(o.reply)}</div>`;
@@ -97,9 +126,13 @@
     return `<div class="overlay"><button type="button" class="overlay-dismiss" data-action="close" aria-label="关闭弹窗"></button><section class="sheet" role="dialog" aria-modal="true" aria-label="${e(title)}"><div class="sheet-handle"></div><div class="sheet-header"><h2 class="sheet-title" style="margin:0;font-weight:500">${title}</h2>${button('×','close',undefined,'close-button',' aria-label="关闭弹窗"'+disabled)}</div><div class="sheet-scroll">${body}</div>${footer?`<div class="sheet-footer">${footer}</div>`:''}</section></div>`;
   }
   function render(v) {
+    roleButton.textContent = (v.isOwner ? '店长' : '宝贝') + ' ⇄';
+    roleButton.setAttribute('aria-label', v.isOwner ? '当前为店长，切换到宝贝视角' : '当前为宝贝，切换到店长视角');
+    roleButton.disabled = v.loading || v.busy || !!v.sheet;
     const previousScroll = root.querySelector('.content')?.scrollTop || 0;
     const previousScreen = root.dataset.screen;
     const previousSheetScroll = root.querySelector('.sheet-scroll')?.scrollTop || 0;
+    if (v.sheet && currentSheet !== v.sheet.type) toast.classList.remove('visible');
     root.dataset.screen = v.screen;
     const inert = v.sheet ? ' inert' : '';
     root.innerHTML = `<div class="content"${inert}>${v.loading?'<div class="loading">正在打开你们的小店…</div>':v.error?`<div class="error-panel">${e(v.error)}${button('再试一次','init',undefined,'text-button full')}</div>`:v.screen==='menu'?menu(v):v.screen==='orders'?orders(v):shop(v)}</div>${v.screen==='menu'&&!v.loading?`<div class="cart-dock"${inert}><span class="cart-heart">♡</span>${button(`<div class="cart-title">${v.total?`已经挑好 ${v.total} 份偏爱`:'今日偏爱尚未装袋'}</div><div class="cart-hint">${v.total?'点这里看看，再写一句悄悄话':'随便点，这里没有标准答案'}</div>`,'openCart',undefined,'cart-summary')}${button('打包偏爱 →','checkout',undefined,'primary small',v.total?'':' disabled')}</div>`:''}<nav class="tabbar" aria-label="主要导航"${inert}>${[['menu','♡','点一点'],['orders','▤','偏爱存档'],['shop','⌂','小宇宙']].map(([id,icon,label])=>button(`<span class="tab-symbol" aria-hidden="true">${icon}</span><span class="tab-label">${label}${id==='orders'&&v.pendingCount?'<span class="tab-dot"></span>':''}</span>`,'navigate',id,'tab'+(v.screen===id?' active':''),` aria-current="${v.screen===id?'page':'false'}"`)).join('')}</nav>${sheet(v)}`;
@@ -109,10 +142,26 @@
     currentSheet = v.sheet?.type || '';
   }
   const controller = window.loveApp = window.LovePresenter.create(repository,render,notify,{storage,mode:'local'});
+  roleButton.addEventListener('click', () => controller.switchRole());
+  resetDialog.addEventListener('close', () => {
+    if (resetDialog.returnValue !== 'reset') return;
+    try {
+      for (const key of demoKeys) localStorage.removeItem(key);
+    } catch {
+      if (!temporary) return notify('无法清除本机数据，请检查浏览器设置');
+    }
+    window.location.reload();
+  });
   root.addEventListener('click', event => {
     const target = event.target.closest('[data-action]');
     if (!target || target.disabled) return;
     const action = target.dataset.action;
+    if (action === 'resetDemo') {
+      toast.classList.remove('visible');
+      resetDialog.returnValue = '';
+      resetDialog.showModal();
+      return;
+    }
     if (typeof controller[action] === 'function') controller[action](target.dataset.a,target.dataset.b);
   });
   root.addEventListener('input', event => { if (event.target.dataset.field) controller.input(event.target.dataset.field,event.target.value,false); });

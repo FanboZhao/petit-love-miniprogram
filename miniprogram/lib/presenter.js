@@ -13,7 +13,19 @@
     function view() {
       const currentProduct = s.sheet && s.sheet.productId ? s.model.catalog.find(p => p.id === s.sheet.productId) : null;
       const mood = core.moods.find(m => m.id === s.mood);
-      const orders = s.model.orders.map(o => Object.assign({}, o, { items: o.items.map((p,i) => Object.assign({},p,{lineId:o.id+'-'+i})), statusLabel: core.statuses[o.status], dateLabel: core.formatDate(o.createdAt), firstName: o.items[0].name, restCount: Math.max(0, o.total - 1), canAccept: s.model.role === 'owner' && o.status === 'pending', canComplete: s.model.role === 'guest' && o.status === 'accepted', canCancel: ['pending','accepted'].includes(o.status) }));
+      const orders = s.model.orders.map(o => {
+        const canAccept = s.model.role === 'owner' && o.status === 'pending';
+        const canComplete = s.model.role === 'guest' && o.status === 'accepted';
+        const canCancel = ['pending','accepted'].includes(o.status);
+        const canSwitch = s.mode === 'local' && canCancel && !canAccept && !canComplete;
+        return Object.assign({}, o, {
+          items: o.items.map((p,i) => Object.assign({},p,{lineId:o.id+'-'+i})),
+          statusLabel: core.statuses[o.status], dateLabel: core.formatDate(o.createdAt),
+          firstName: o.items[0].name, restCount: Math.max(0, o.total - 1),
+          canAccept, canComplete, canCancel,
+          switchLabel: canSwitch ? (o.status === 'pending' ? '切到店长接单' : '切回宝贝签收') : ''
+        });
+      });
       const selectedOrder = s.sheet && s.sheet.orderId ? orders.find(o => o.id === s.sheet.orderId) : null;
       const recommendation = (mood && s.model.catalog.find(p => p.category === mood.category && p.available && !p.custom)) || s.model.catalog.find(p => p.id === s.model.settings.recommendationId && p.available) || s.model.catalog.find(p => p.available);
       return Object.assign({}, s, {
@@ -143,6 +155,7 @@
         s.draft = freshDraft();
         s.sheet = { type: 'success', orderId: order.id };
         s.screen = 'orders';
+        if (s.orderFilter !== 'active') s.orderFilter = 'all';
         persist();
       }),
       openOrder: id => { s.sheet = { type: 'order', orderId: id, reply: '', feedback: '' }; emit(); },
@@ -150,10 +163,14 @@
       complete: id => run(async () => { await repository.updateOrder(id, 'completed', s.sheet.feedback); await reload(); s.sheet = null; notify('这份开心，已经收藏好啦 ♡'); }),
       askCancel: id => { s.sheet = { type: 'cancel', orderId: id }; emit(); },
       cancel: id => run(async () => { await repository.updateOrder(id, 'cancelled'); await reload(); s.sheet = null; notify('这次先放下，下次再一起完成'); }),
-      switchRole: () => run(async () => {
+      switchRole: orderId => run(async () => {
         if (s.mode !== 'local') throw new Error('双人模式按绑定身份使用小店');
         await repository.setRole(s.model.role === 'owner' ? 'guest' : 'owner'); await reload();
-        notify(s.model.role === 'owner' ? '现在是店长视角' : '现在是宝贝视角');
+        if (orderId) {
+          s.sheet = { type: 'order', orderId, reply: '', feedback: '' };
+        } else {
+          notify(s.model.role === 'owner' ? '现在是店长视角' : '现在是宝贝视角');
+        }
       }),
       openSettings: () => { if (s.model.role !== 'owner') return notify('这些交给店长布置，你负责开心就好'); s.sheet = Object.assign({ type: 'settings' }, s.model.settings); emit(); },
       saveSettings: () => run(async () => { await repository.saveSettings(s.sheet); await reload(); s.sheet = null; notify('小店布置好啦'); }),

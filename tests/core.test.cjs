@@ -200,3 +200,42 @@ test('lost checkout response keeps the draft and retry shows only one receipt', 
   assert.equal(app.state().visibleOrders.length, 1);
   assert.equal(app.state().selectedOrder.id, (await repo.load()).orders[0].id);
 });
+
+test('a new order is visible after filtering and local role shortcuts follow the same receipt', async () => {
+  const { repo, storage } = setup();
+  const app = Presenter.create(repo, () => {}, () => {}, { storage });
+  await app.init();
+  app.filter('completed');
+  app.openProduct('hug');
+  app.addProduct();
+  app.checkout();
+  await app.submit();
+  const { selectedOrder, visibleOrders } = app.state();
+  assert.equal(visibleOrders[0].id, selectedOrder.id);
+  assert.equal(selectedOrder.switchLabel, '切到店长接单');
+  await app.switchRole(selectedOrder.id);
+  assert.equal(app.state().selectedOrder.canAccept, true);
+  assert.equal(app.state().selectedOrder.status, 'pending');
+  app.input('reply', '马上来');
+  await app.accept(selectedOrder.id);
+  assert.equal(app.state().visibleOrders[0].switchLabel, '切回宝贝签收');
+  await app.switchRole(selectedOrder.id);
+  assert.equal(app.state().selectedOrder.canComplete, true);
+  assert.equal(app.state().selectedOrder.reply, '马上来');
+  await app.complete(selectedOrder.id);
+  assert.equal(app.state().visibleOrders[0].switchLabel, '');
+  assert.equal(app.state().completedCount, 1);
+});
+
+test('cloud mode never offers or allows a local role shortcut', async () => {
+  const { repo } = setup();
+  const order = await repo.createOrder(draft());
+  const messages = [];
+  const app = Presenter.create(repo, () => {}, message => messages.push(message), { mode: 'cloud' });
+  await app.init();
+  assert.equal(app.state().visibleOrders[0].switchLabel, '');
+  await app.switchRole(order.id);
+  assert.match(messages[0], /绑定身份/);
+  assert.equal((await repo.load()).role, 'guest');
+  assert.equal(app.state().sheet, null);
+});
