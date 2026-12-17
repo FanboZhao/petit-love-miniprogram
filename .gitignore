@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+project.private.config.json
+*.log
+artifacts/
+/project.config.json
+/miniprogram/config.js
+.env
+.env.*
+*.pem
+*.key
+__pycache__/

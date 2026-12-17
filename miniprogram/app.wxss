@@ -1,0 +1,4 @@
+@import 'styles/ui.wxss';
+
+/* WeChat v2 buttons otherwise impose fixed widths and automatic margins. */
+.app button { width: auto; margin: 0; }

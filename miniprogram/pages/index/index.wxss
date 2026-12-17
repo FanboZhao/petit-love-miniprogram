@@ -1,0 +1,16 @@
+.content { height: 0; }
+.sheet-scroll { height: 0; }
+.sheet { box-sizing: border-box; }
+.picker-field { height: 44px; display: flex; align-items: center; }
+.date-pickers { display: flex; gap: 10px; margin-top: 13px; }
+.date-picker { flex: 1; }
+.sheet-product-art, .cart-line-art, .order-art, .empty-art, .hero-art, .manage-image { overflow: hidden; border-radius: 10px; }
+.page-content { padding-top: 16px; }
+
+/* Override the fixed button width supplied by WeChat's v2 component styles. */
+.app .avatar-button { width: 43px; flex-shrink: 0; }
+.app .add-button { width: 26px; flex-shrink: 0; }
+.app .close-button { width: 30px; }
+.app .step-button { width: 28px; flex-shrink: 0; }
+.app .cart-line .step-button { width: 25px; }
+.app .category-button, .app .setting-row, .app .full { width: 100%; }

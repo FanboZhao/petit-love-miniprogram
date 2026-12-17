@@ -1,0 +1,14 @@
+{
+  "name": "petit-love-miniprogram",
+  "version": "1.1.0",
+  "private": true,
+  "description": "偏爱来信 · 微信双人心愿点单小程序",
+  "scripts": {
+    "preview": "python3 scripts/serve.py 4173",
+    "test": "node --test tests/*.test.cjs",
+    "check": "node scripts/check.cjs",
+    "sync": "python3 scripts/sync-core.py"
+  },
+  "license": "MIT",
+  "repository": "github:FanboZhao/petit-love-miniprogram"
+}

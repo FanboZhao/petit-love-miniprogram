@@ -1,0 +1,13 @@
+{
+  "pages": ["pages/index/index"],
+  "window": {
+    "navigationBarTitleText": "偏爱来信",
+    "navigationBarBackgroundColor": "#fbf8f3",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#fbf8f3",
+    "enablePullDownRefresh": true,
+    "backgroundTextStyle": "dark"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}
