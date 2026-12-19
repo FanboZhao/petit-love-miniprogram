@@ -2,7 +2,36 @@ const Presenter = require('../../lib/presenter');
 const { getRepository } = require('../../lib/repository');
 const config = require('../../config');
 const art = require('../../lib/art');
+
 const reminderKey = 'petit-love-action-reminder-v1';
+const symbols = { all: '✧', cuddle: '♡', play: '⌘', company: '♧', date: '✿', secret: '☆' };
+const imagePaths = {};
+for (const key of Object.keys(art.images)) {
+  imagePaths[key] = '/assets/post/' + art.images[key];
+}
+
+function preferredSheetHeight({ sheet, currentProduct, draft }) {
+  if (!sheet) return 0;
+  switch (sheet.type) {
+    case 'product': return currentProduct && currentProduct.custom ? 660 : 550;
+    case 'cart': return 175 + draft.items.length * 88;
+    case 'cancel': return 270;
+    case 'pair': return 590;
+    default: return 700;
+  }
+}
+
+function pickerIndex(items, id) {
+  return id ? Math.max(0, items.findIndex(item => item.id === id)) : 0;
+}
+
+function localDate() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return [now.getFullYear(), month, day].join('-');
+}
+
 function requestNotice(templateId) {
   return new Promise((resolve, reject) => {
     if (!wx.requestSubscribeMessage) return reject(new Error('请更新微信后再订阅'));
@@ -15,33 +44,25 @@ function requestNotice(templateId) {
     });
   });
 }
-const symbols = { all: '✧', cuddle: '♡', play: '⌘', company: '♧', date: '✿', secret: '☆' };
+
 Page({
-  data: { loading: true, pullRefreshing: false, screen: 'menu', sheet: null, model: { settings: {}, catalog: [], orders: [] }, art: {}, barcode: Array.from({ length: 37 }, (_,i) => i) },
+  data: {
+    loading: true,
+    pullRefreshing: false,
+    screen: 'menu',
+    sheet: null,
+    model: { settings: {}, catalog: [], orders: [] },
+    art: imagePaths,
+    barcode: Array.from({ length: 37 }, (_, i) => i)
+  },
   onLoad() {
     const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
-    this.windowHeight = info.windowHeight;
+    this.maxSheetHeight = Math.floor(info.windowHeight * 0.89);
     let actionReminder = true;
     try { actionReminder = wx.getStorageSync(reminderKey) !== false; } catch (_) {}
     this.setData({ actionReminder });
-    this.controller = Presenter.create(getRepository(), value => {
-      const paths = {};
-      Object.keys(art.images).forEach(key => { paths[key] = '/assets/post/' + art.images[key]; });
-      const categories = value.categories.map(c => Object.assign({}, c, { symbol: symbols[c.id] }));
-      const recommendations = value.model.catalog.filter(p => p.available);
-      const editCategories = categories.filter(c => c.id !== 'all');
-      const sheet = value.sheet;
-      const max = Math.floor(this.windowHeight * 0.89);
-      const preferred = !sheet ? 0 : sheet.type === 'product' ? (value.currentProduct && value.currentProduct.custom ? 660 : 550) : sheet.type === 'cancel' ? 270 : sheet.type === 'cart' ? 175 + value.draft.items.length * 88 : sheet.type === 'pair' ? 590 : 700;
-      const customParts = (value.draft.customWhen || '').replace('T', ' ').split(' ');
-      const localDate = new Date();
-      const today = localDate.getFullYear() + '-' + String(localDate.getMonth()+1).padStart(2,'0') + '-' + String(localDate.getDate()).padStart(2,'0');
-      this.setData(Object.assign({}, value, { art: paths, categories, recommendations, editCategories, sheetHeight: Math.min(max,preferred), today, customDate: customParts[0] || '', customTime: customParts[1] || '20:00', recommendationIndex: sheet ? Math.max(0,recommendations.findIndex(p=>p.id===sheet.recommendationId)) : 0, editCategoryIndex: sheet ? Math.max(0,editCategories.findIndex(c=>c.id===sheet.category)) : 0 }));
-      if (value.model.settings.shopName && value.model.settings.shopName !== this.lastTitle) {
-        this.lastTitle = value.model.settings.shopName;
-        wx.setNavigationBarTitle({ title: this.lastTitle });
-      }
-    }, message => wx.showToast({ title: message, icon: 'none', duration: 2600 }), {
+    const notify = message => wx.showToast({ title: message, icon: 'none', duration: 2600 });
+    this.controller = Presenter.create(getRepository(), value => this.renderPage(value), notify, {
       mode: config.mode,
       requestNotice,
       requestActionNotice: async templateId => {
@@ -52,6 +73,28 @@ Page({
       },
       storage: { get: key => wx.getStorageSync(key), set: (key,value) => wx.setStorageSync(key,value) }
     });
+  },
+  renderPage(value) {
+    const { sheet, draft, model, recommendations } = value;
+    const categories = value.categories.map(c => ({ ...c, symbol: symbols[c.id] }));
+    const editCategories = categories.filter(c => c.id !== 'all');
+    const [date, time] = (draft.customWhen || '').replace('T', ' ').split(' ');
+    this.setData({
+      ...value,
+      categories,
+      editCategories,
+      sheetHeight: Math.min(this.maxSheetHeight, preferredSheetHeight(value)),
+      today: localDate(),
+      customDate: date || '',
+      customTime: time || '20:00',
+      recommendationIndex: pickerIndex(recommendations, sheet && sheet.recommendationId),
+      editCategoryIndex: pickerIndex(editCategories, sheet && sheet.category)
+    });
+    const title = model.settings.shopName;
+    if (title && title !== this.lastTitle) {
+      this.lastTitle = title;
+      wx.setNavigationBarTitle({ title });
+    }
   },
   async onShow() {
     const app = getApp();

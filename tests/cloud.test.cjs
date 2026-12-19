@@ -30,14 +30,19 @@ function harness(template, send) {
 }
 const draft=()=>({requestId:core.uid('request'),items:[{productId:'hug',option:'抱紧一点',quantity:1}],when:'今晚陪我',note:'测试心愿'});
 const reminder = { templateId: 'test-only', longTerm: false, fields: { thing1: 'title', number3: 'number', time7: 'time' } };
+const owner = 'private-owner-id', guest = 'private-guest-id';
+
+async function pairedShop(template = reminder, send = async () => ({ errCode: 0 })) {
+  const sent = [];
+  const h = harness(template, msg => { sent.push(msg); return send(msg); });
+  const code = (await h.call(owner, 'createPair')).data.binding.inviteCode;
+  const joined = await h.call(guest, 'joinPair', { code });
+  return { ...h, sent, reminderId: joined.data.acceptNotice.templateId };
+}
 
 test('acceptance notifies the requesting guest once and renews the next owner reminder', async () => {
-  const sent = [];
-  const h = harness(reminder, async msg => { sent.push(msg); return {errCode:0}; });
-  const guest = 'private-guest-id', owner = 'private-owner-id';
-  const code = (await h.call(owner, 'createPair')).data.binding.inviteCode;
-  const joined = await h.call(guest, 'joinPair', {code});
-  const reminderId = joined.data.acceptNotice.templateId;
+  const h = await pairedShop();
+  const { sent, reminderId } = h;
   await h.call(owner, 'subscribeOrder', {templateId: reminderId});
   const input = { draft: draft(), reminderId, acceptRecipient:'someone-else' };
   const first = await h.call(guest, 'createOrder', input);
@@ -62,40 +67,37 @@ test('acceptance notifies the requesting guest once and renews the next owner re
 });
 
 test('concurrent pending orders do not share consent and cancel clears the recipient', async () => {
-  const sent = [];
-  const h = harness(reminder, async msg => { sent.push(msg); return {errCode:0}; });
-  const code = (await h.call('owner','createPair')).data.binding.inviteCode;
-  await h.call('guest','joinPair',{code});
-  const create = async reminderId => (await h.call('guest','createOrder',{draft:draft(),reminderId})).data.id;
-  const one = await create(reminder.templateId), two = await create(''), three = await create(reminder.templateId);
-  await h.call('owner','updateOrder',{id:two,status:'accepted'});
-  await h.call('guest','updateOrder',{id:one,status:'cancelled'});
-  assert.equal(h.tables.get('love_orders').get(one).acceptRecipient, '');
-  assert.equal(sent.length, 0);
-  await h.call('owner','updateOrder',{id:three,status:'accepted'});
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].page, 'pages/index/index?orderNotice=' + three);
-  assert.equal((await h.call('owner','load')).data.orderNotice.active, false);
+  const h = await pairedShop();
+  const create = async reminderId => (await h.call(guest, 'createOrder', { draft: draft(), reminderId })).data.id;
+  const cancelled = await create(h.reminderId);
+  const silent = await create('');
+  const subscribed = await create(h.reminderId);
+  await h.call(owner, 'updateOrder', { id: silent, status: 'accepted' });
+  await h.call(guest, 'updateOrder', { id: cancelled, status: 'cancelled' });
+  assert.equal(h.tables.get('love_orders').get(cancelled).acceptRecipient, '');
+  assert.equal(h.sent.length, 0);
+  await h.call(owner, 'updateOrder', { id: subscribed, status: 'accepted' });
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].page, 'pages/index/index?orderNotice=' + subscribed);
+  assert.equal((await h.call(owner, 'load')).data.orderNotice.active, false);
 });
 
 test('a one-time reminder only goes to the bound owner after the first committed order', async () => {
-  const sent = [];
-  const h = harness(reminder, async msg => { sent.push(msg); return { errCode: 0 }; });
-  const owner = 'private-owner-id';
-  const code = (await h.call(owner, 'createPair')).data.binding.inviteCode;
-  await h.call('guest', 'joinPair', {code});
+  const h = await pairedShop();
+  const { sent } = h;
   const input = { templateId: reminder.templateId, touser: 'attacker' };
-  assert.equal((await h.call('guest', 'subscribeOrder', input)).ok, false);
+  assert.equal((await h.call(guest, 'subscribeOrder', input)).ok, false);
   assert.equal((await h.call(owner, 'subscribeOrder', { templateId: 'wrong' })).ok, false);
   assert.equal((await h.call(owner, 'subscribeOrder', input)).data.active, true);
-  assert.equal((await h.call('guest', 'load')).data.orderNotice, null);
-  assert.equal((await h.call('guest', 'createOrder', {draft: {}})).ok, false);
+  assert.equal((await h.call(guest, 'load')).data.orderNotice, null);
+  assert.equal((await h.call(guest, 'createOrder', {draft: {}})).ok, false);
   assert.equal(sent.length, 0);
   const order = { draft: draft() };
-  const first = await h.call('guest', 'createOrder', order);
-  const retry = await h.call('guest', 'createOrder', order);
+  const first = await h.call(guest, 'createOrder', order);
+  const retry = await h.call(guest, 'createOrder', order);
   assert.equal(first.data.id, retry.data.id);
-  await h.call('guest', 'createOrder', { draft: draft() });
+  const second = await h.call(guest, 'createOrder', { draft: draft() });
+  assert.equal(second.data.number, '002');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].touser, owner);
   assert.equal(sent[0].templateId, reminder.templateId);
@@ -105,21 +107,39 @@ test('a one-time reminder only goes to the bound owner after the first committed
   assert.equal(sent[0].data.number3.value, first.data.number);
   assert.match(sent[0].data.time7.value, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
   assert.ok(!JSON.stringify(sent).includes(order.draft.note));
-  assert.ok(!JSON.stringify([first,retry,await h.call('guest','load')]).includes(owner));
+  assert.ok(!JSON.stringify([first,retry,await h.call(guest,'load')]).includes(owner));
   assert.equal((await h.call(owner, 'load')).data.orderNotice.active, false);
 });
 
 test('a rejected WeChat send cannot fail checkout or send twice on retry', async () => {
-  let attempts = 0;
-  const h = harness({...reminder, longTerm: true}, async () => { attempts++; throw {errCode: 43101}; });
-  const code = (await h.call('owner', 'createPair')).data.binding.inviteCode;
-  await h.call('guest', 'joinPair', {code});
-  await h.call('owner', 'subscribeOrder', reminder);
+  const h = await pairedShop({ ...reminder, longTerm: true }, async () => { throw { errCode: 43101 }; });
+  await h.call(owner, 'subscribeOrder', reminder);
   const input = {draft: draft()};
-  assert.equal((await h.call('guest', 'createOrder', input)).ok, true);
-  assert.equal((await h.call('guest', 'createOrder', input)).ok, true);
-  assert.equal(attempts, 1);
-  assert.equal((await h.call('guest', 'load')).data.orders.length, 1);
+  assert.equal((await h.call(guest, 'createOrder', input)).ok, true);
+  assert.equal((await h.call(guest, 'createOrder', input)).ok, true);
+  assert.equal(h.sent.length, 1);
+  assert.equal((await h.call(guest, 'load')).data.orders.length, 1);
+  assert.equal((await h.call(owner, 'load')).data.orderNotice.active, true);
+});
+
+test('stale templates or mismatched recipients skip reminders without blocking orders', async () => {
+  const h = await pairedShop();
+  await h.call(owner, 'subscribeOrder', reminder);
+  const shop = () => h.tables.get('love_shops').values().next().value;
+  shop().noticeOwner = 'different-user';
+  const first = await h.call(guest, 'createOrder', { draft: draft(), reminderId: h.reminderId });
+  const record = h.tables.get('love_orders').get(first.data.id);
+  record.acceptRecipient = 'different-user';
+  const accepted = await h.call(owner, 'updateOrder', { id: first.data.id, status: 'accepted' });
+  assert.equal(accepted.data.status, 'accepted');
+  assert.equal(h.tables.get('love_orders').get(first.data.id).acceptRecipient, '');
+
+  shop().noticeOwner = owner;
+  shop().noticeTemplate = 'old-template';
+  const next = await h.call(guest, 'createOrder', { draft: draft(), reminderId: 'old-template' });
+  assert.equal(h.tables.get('love_orders').get(next.data.id).acceptRecipient, undefined);
+  assert.equal((await h.call(owner, 'updateOrder', { id: next.data.id, status: 'accepted' })).ok, true);
+  assert.equal(h.sent.length, 0);
 });
 test('cloud binding isolates two people and consumes an invitation exactly once', async () => {
   const h=harness();

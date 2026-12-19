@@ -2,6 +2,38 @@
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./core'));
   else root.LovePresenter = factory(root.LoveCore);
 }(typeof globalThis !== 'undefined' ? globalThis : this, function (core) {
+  const inputLimits = {
+    note: 200, customWhen: 40,
+    customText: 100, reply: 100, feedback: 100, code: 80,
+    shopName: 80, nickname: 80, ownerName: 80, notice: 60, togetherDate: 80, recommendationId: 80,
+    name: 80, description: 60, optionsText: 160, category: 80
+  };
+  const sheetTitles = {
+    product: '挑一种偏爱', cart: '待寄出的小心愿', checkout: '把偏爱寄出去',
+    success: '来信已经投递', order: '一张偏爱存根', cancel: '这次换个时间？',
+    settings: '装修一下小宇宙', edit: '给偏爱上新', pair: '两个人的小宇宙'
+  };
+
+  function menuView({ catalog, settings }, category, mood) {
+    const recommendations = catalog.filter(product => product.available);
+    const counts = {};
+    for (const product of recommendations) {
+      counts[product.category] = (counts[product.category] || 0) + 1;
+    }
+    counts.all = recommendations.length;
+    const categoryName = core.categories.find(c => c.id === category).name;
+    const moodPick = mood && recommendations.find(p => p.category === mood.category && !p.custom);
+    return {
+      recommendations,
+      recommendation: moodPick || recommendations.find(p => p.id === settings.recommendationId) || recommendations[0],
+      products: category === 'all' ? recommendations : recommendations.filter(p => p.category === category),
+      categories: core.categories.map(c => ({ ...c, count: counts[c.id] || 0 })),
+      availableCount: recommendations.length,
+      categoryName,
+      categoryLabel: category === 'all' ? '今天，想要哪一种偏爱？' : categoryName
+    };
+  }
+
   function create(repository, render, notify, options) {
     options = options || {};
     let draft;
@@ -11,11 +43,12 @@
     const s = { model: core.initialState(), screen: 'menu', category: 'all', mood: '', orderFilter: 'all', sheet: null, draft, busy: false, loading: true, error: '', mode: options.mode || 'local' };
     const persist = () => { if (options.storage) options.storage.set('petit-love-demo-draft-v1', core.clone(s.draft)); };
     function view() {
-      const currentProduct = s.sheet && s.sheet.productId ? s.model.catalog.find(p => p.id === s.sheet.productId) : null;
+      const { model, sheet } = s;
+      const currentProduct = sheet && sheet.productId ? model.catalog.find(p => p.id === sheet.productId) : null;
       const mood = core.moods.find(m => m.id === s.mood);
-      const orders = s.model.orders.map(o => {
-        const canAccept = s.model.role === 'owner' && o.status === 'pending';
-        const canComplete = s.model.role === 'guest' && o.status === 'accepted';
+      const orders = model.orders.map(o => {
+        const canAccept = model.role === 'owner' && o.status === 'pending';
+        const canComplete = model.role === 'guest' && o.status === 'accepted';
         const canCancel = ['pending','accepted'].includes(o.status);
         const canSwitch = s.mode === 'local' && canCancel && !canAccept && !canComplete;
         return Object.assign({}, o, {
@@ -26,30 +59,31 @@
           switchLabel: canSwitch ? (o.status === 'pending' ? '切到店长接单' : '切回宝贝签收') : ''
         });
       });
-      const selectedOrder = s.sheet && s.sheet.orderId ? orders.find(o => o.id === s.sheet.orderId) : null;
-      const recommendation = (mood && s.model.catalog.find(p => p.category === mood.category && p.available && !p.custom)) || s.model.catalog.find(p => p.id === s.model.settings.recommendationId && p.available) || s.model.catalog.find(p => p.available);
-      return Object.assign({}, s, {
-        products: s.model.catalog.filter(p => p.available && (s.category === 'all' || p.category === s.category)),
-        categories: core.categories.map(c => Object.assign({},c,{count:s.model.catalog.filter(p=>p.available&&(c.id==='all'||p.category===c.id)).length})), categoryName: core.categories.find(c => c.id === s.category).name,
-        moods: core.moods, heroLines: (mood ? mood.title : '宇宙很大，\n先抱一下。').split('\n'), moodCaption: mood ? mood.caption : '情绪不限种类，偏爱随时续杯。',
+      const selectedOrder = sheet && sheet.orderId ? orders.find(o => o.id === sheet.orderId) : null;
+      const surprise = sheet && sheet.type === 'product' && sheet.surprise;
+      const inviteCode = model.binding && model.binding.inviteCode;
+      return {
+        ...s,
+        ...menuView(model, s.category, mood),
+        moods: core.moods,
+        heroLines: (mood ? mood.title : '宇宙很大，\n先抱一下。').split('\n'),
+        moodCaption: mood ? mood.caption : '情绪不限种类，偏爱随时续杯。',
         visibleOrders: orders.filter(o => s.orderFilter === 'all' || (s.orderFilter === 'active' ? ['pending','accepted'].includes(o.status) : o.status === s.orderFilter)),
         total: s.draft.items.reduce((n, p) => n + p.quantity, 0),
         pendingCount: orders.filter(o => o.status === 'pending').length,
         completedCount: orders.filter(o => o.status === 'completed').length,
-        togetherDays: core.togetherDays(s.model.settings.togetherDate),
-        recommendation, selectedOrder, isOwner: s.model.role === 'owner',
-        availableCount: s.model.catalog.filter(p => p.available).length,
+        togetherDays: core.togetherDays(model.settings.togetherDate),
+        selectedOrder, isOwner: model.role === 'owner',
         whenOptions: ['现在就想要','今晚陪我','明天再宠','周末安排','约个时间'],
         notePresets: ['电量只剩 1%，求贴贴。','今日脑袋离线，请代为保管。','想念超标，申请紧急会面。'],
         replyPresets: ['收到，抱抱已进入派送范围。','今晚八点，申请占用你的快乐时间。','已接单，正在偷偷开心。'],
         feedbackPresets: ['已充满电，下次还点你。','快乐到账，五星偏爱。','下次还想和你一起。'],
-        sheetTitle: s.sheet ? (s.sheet.type === 'product' && s.sheet.surprise ? '宇宙递来一张小纸条' : { product: '挑一种偏爱', cart: '待寄出的小心愿', checkout: '把偏爱寄出去', success: '来信已经投递', order: '一张偏爱存根', cancel: '这次换个时间？', settings: '装修一下小宇宙', edit: '给偏爱上新', pair: '两个人的小宇宙' }[s.sheet.type] || '') : '',
-        isLocal: s.mode === 'local', isUnbound: s.model.role === 'unbound',
-        categoryLabel: s.category === 'all' ? '今天，想要哪一种偏爱？' : core.categories.find(c => c.id === s.category).name,
+        sheetTitle: surprise ? '宇宙递来一张小纸条' : (sheet && sheetTitles[sheet.type]) || '',
+        isLocal: s.mode === 'local', isUnbound: model.role === 'unbound',
         currentProduct,
         productOptionGroups: currentProduct && currentProduct.optionGroups || [],
-        invitation: s.model.binding && s.model.binding.inviteCode ? s.model.binding.inviteCode.slice(0,5) + '–' + s.model.binding.inviteCode.slice(5) : ''
-      });
+        invitation: inviteCode ? inviteCode.slice(0, 5) + '–' + inviteCode.slice(5) : ''
+      };
     }
     const emit = () => render(view());
     async function run(fn) {
@@ -123,15 +157,13 @@
       },
       quantity: delta => { s.sheet.quantity = Math.min(9, Math.max(1, s.sheet.quantity + Number(delta))); emit(); },
       input: (field, value, shouldRender) => {
-        const valid = { note: [s.draft, 'note', 200], customWhen: [s.draft,'customWhen',40] };
-        if (s.sheet) {
-          ['customText','reply','feedback','code','shopName','nickname','ownerName','notice','togetherDate','recommendationId','name','description','optionsText','category'].forEach(k => { valid[k] = [s.sheet,k, k === 'note' ? 200 : k === 'description' || k === 'notice' ? 60 : k === 'customText' || k === 'reply' || k === 'feedback' ? 100 : k === 'optionsText' ? 160 : 80]; });
-        }
-        if (!valid[field]) return;
-        const [object, key, max] = valid[field]; object[key] = String(value).slice(0,max);
-        if (field === 'note' || field === 'customWhen') persist();
+        const limit = inputLimits[field];
+        const target = field === 'note' || field === 'customWhen' ? s.draft : s.sheet;
+        if (!target || typeof limit !== 'number') return;
+        target[field] = String(value).slice(0, limit);
+        if (target === s.draft) persist();
         if (shouldRender !== false) emit();
-        return object[key];
+        return target[field];
       },
       addProduct: () => {
         const sheet = s.sheet;
@@ -163,8 +195,12 @@
         s.sheet = { type: 'checkout' }; emit();
       },
       when: value => { s.draft.when = value; persist(); emit(); },
-      presetNote: value => { s.draft.note = core.clean(value,200); persist(); emit(); },
-      presetMessage: (field,value) => { if (s.sheet && s.sheet.type==='order' && ['reply','feedback'].includes(field)) { s.sheet[field]=core.clean(value,100); emit(); } },
+      presetNote: value => { s.draft.note = core.clean(value, inputLimits.note); persist(); emit(); },
+      presetMessage: (field, value) => {
+        if (!s.sheet || s.sheet.type !== 'order' || !['reply', 'feedback'].includes(field)) return;
+        s.sheet[field] = core.clean(value, inputLimits[field]);
+        emit();
+      },
       submit: () => run(async () => {
         let when = s.draft.when;
         if (when === '约个时间') {

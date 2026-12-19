@@ -126,6 +126,49 @@ test('existing game menus migrate without rewriting completed orders or personal
   assert.deepEqual(migrated.orders,legacy.orders);
 });
 
+test('input limits apply to the right fields and only draft edits persist', async () => {
+  const { repo } = setup();
+  const writes = [];
+  const storage = { get: () => null, set: (_, value) => writes.push(value) };
+  const app = Presenter.create(repo, () => {}, () => {}, { storage });
+  await app.init();
+  const type = field => app.input(field, '字'.repeat(201), false);
+  assert.equal(type('reply'), undefined);
+  assert.equal(type('note').length, 200);
+  assert.equal(type('customWhen').length, 40);
+  app.openProduct('wish');
+  assert.equal(type('customText').length, 100);
+  assert.equal(type('productId'), undefined);
+  assert.equal(app.state().sheet.productId, 'wish');
+  await app.switchRole();
+  app.openEdit('hug');
+  assert.equal(type('name').length, 80);
+  assert.equal(type('description').length, 60);
+  assert.equal(type('optionsText').length, 160);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes.at(-1), app.state().draft);
+});
+
+test('menu counts and recommendations follow availability, mood and shop preference', async () => {
+  const model = core.initialState();
+  model.catalog = ['game', 'movie', 'wish', 'cat'].map(id => model.catalog.find(p => p.id === id));
+  model.settings.recommendationId = 'movie';
+  const app = Presenter.create({ load: async () => model }, () => {}, () => {});
+  await app.init();
+  app.chooseMood('silly');
+  const { categories, products, recommendation } = app.state();
+  assert.deepEqual(products.map(p => p.id), ['wish', 'cat']);
+  assert.equal(recommendation.id, 'cat');
+  assert.equal(categories.find(c => c.id === 'secret').count, 2);
+  assert.equal(categories.find(c => c.id === 'all').count, 4);
+  for (const [hidden, expected] of [['cat', 'movie'], ['movie', 'game'], ['game', 'wish'], ['wish', undefined]]) {
+    model.catalog.find(p => p.id === hidden).available = false;
+    await app.refresh();
+    assert.equal(app.state().recommendation?.id, expected);
+  }
+  assert.equal(app.state().availableCount, 0);
+});
+
 test('mood navigation filters live items and a surprise reroll never adds to the cart', async () => {
   const { repo, storage }=setup(); let last;
   const app=Presenter.create(repo,v=>{last=v;},()=>{},{storage});

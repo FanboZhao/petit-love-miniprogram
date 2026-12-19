@@ -20,7 +20,7 @@ async function membership(database, uid, allowUnbound = false) {
   const shop = await doc(database, 'love_shops', member.shopId);
   if (!shop || (shop.ownerId !== uid && shop.guestId !== uid)) throw new Error('你还没有这家小店的访问权限');
   if (shop.menuRevision !== core.catalogRevision) shop.catalog = core.upgradeCatalog(shop.catalog, shop.menuRevision);
-  return { member, shop, role: shop.ownerId === uid ? 'owner' : 'guest' };
+  return { uid, shop, role: shop.ownerId === uid ? 'owner' : 'guest' };
 }
 // Keep the recipient out of every client response, including duplicate submissions.
 function receipt(order) {
@@ -40,10 +40,18 @@ async function load(uid) {
     if (batch.length < 100) break;
     cursor = batch[batch.length - 1]._id;
   }
-  return { version: 1, catalog: shop.catalog, settings: shop.settings, orders: orders.sort((a,b) => b.createdAt - a.createdAt).map(receipt), role,
+  const canInvite = role === 'owner' && !shop.guestId && shop.inviteExpiresAt > Date.now();
+  return {
+    version: 1, catalog: shop.catalog, settings: shop.settings, role,
+    orders: orders.sort((a,b) => b.createdAt - a.createdAt).map(receipt),
     orderNotice: role === 'owner' ? notice.settings(template, shop) : null,
     acceptNotice: role === 'guest' && template ? { templateId: template.templateId } : null,
-    binding: { paired: !!shop.guestId, inviteCode: role === 'owner' && !shop.guestId && shop.inviteExpiresAt > Date.now() ? shop.inviteCode : '', inviteExpiresAt: shop.inviteExpiresAt || 0 } };
+    binding: {
+      paired: !!shop.guestId,
+      inviteCode: canInvite ? shop.inviteCode : '',
+      inviteExpiresAt: shop.inviteExpiresAt || 0
+    }
+  };
 }
 async function createPair(uid) {
   const code = makeCode();
@@ -78,74 +86,90 @@ async function joinPair(uid, rawCode) {
   });
   return load(uid);
 }
+function matchesTemplate(id) {
+  return !!template?.templateId && id === template.templateId;
+}
+
+function recipientFor(templateId, openid, uid) {
+  if (!matchesTemplate(templateId) || !openid) return '';
+  return userId(openid) === uid ? openid : '';
+}
+
+function subscribeOwner(tx, shop, openid) {
+  return tx.collection('love_shops').doc(shop._id).update({
+    data: { noticeOwner: openid, noticeTemplate: template.templateId }
+  });
+}
+
+async function createOrder(tx, { uid, shop, role }, draft, subscriber) {
+  if (role !== 'guest') throw new Error('这份心愿单留给宝贝来点');
+  if (!/^[a-zA-Z0-9_-]{8,100}$/.test(draft.requestId || '')) throw new Error('小票编号有误，请重新提交');
+  const id = hash(uid + ':' + draft.requestId);
+  const previous = await doc(tx, 'love_orders', id);
+  if (previous) return { order: receipt(previous) };
+
+  const counter = (shop.counter || 0) + 1;
+  const order = core.buildOrder(shop.catalog, draft, []);
+  order.number = String(counter).padStart(3, '0');
+  order.id = id;
+  const record = { ...order, shopId: shop._id, requesterId: uid };
+  if (subscriber) {
+    record.acceptRecipient = subscriber;
+    record.acceptTemplate = template.templateId;
+  }
+  await tx.collection('love_orders').doc(id).set({ data: record });
+
+  const recipient = recipientFor(shop.noticeTemplate, shop.noticeOwner, shop.ownerId);
+  const data = { counter };
+  if (recipient && !template.longTerm) data.noticeOwner = '';
+  await tx.collection('love_shops').doc(shop._id).update({ data });
+  return { order, recipient };
+}
+
+async function updateOrder(tx, { shop, role }, event, subscriber) {
+  if (!/^[a-f0-9]{64}$/.test(event.id || '')) throw new Error('小票编号有误');
+  const order = await doc(tx, 'love_orders', event.id);
+  if (!order || order.shopId !== shop._id) throw new Error('找不到这张小票');
+  const updated = core.transition(order, event.status, role, event.message);
+  const { status, reply, feedback, updatedAt } = updated;
+
+  // Renewing the owner's next reminder is independent of the guest's opt-in on this order.
+  if (status === 'accepted' && subscriber) await subscribeOwner(tx, shop, subscriber);
+  const recipient = status === 'accepted' && order.requesterId === shop.guestId
+    ? recipientFor(order.acceptTemplate, order.acceptRecipient, shop.guestId)
+    : '';
+  const data = { status, reply, feedback, updatedAt };
+  if (order.acceptRecipient) data.acceptRecipient = '';
+  await tx.collection('love_orders').doc(event.id).update({ data });
+  return { order: receipt(updated), recipient };
+}
+
 async function dispatch(event, openid) {
   const uid = userId(openid);
   if (event.action === 'load') return load(uid);
   if (event.action === 'createPair') return createPair(uid);
   if (event.action === 'joinPair') return joinPair(uid, event.code);
+  const subscriber = matchesTemplate(event.reminderId) ? openid : '';
   const deadline = Date.now() + 2400;
   const result = await db.runTransaction(async tx => {
-    const { shop, role } = await membership(tx, uid);
-    const subscribed = template && template.templateId && event.reminderId === template.templateId;
+    const binding = await membership(tx, uid);
+    if (event.action === 'createOrder') return createOrder(tx, binding, event.draft || {}, subscriber);
+    if (event.action === 'updateOrder') return updateOrder(tx, binding, event, subscriber);
+
+    const { shop, role } = binding;
     if (event.action === 'subscribeOrder') {
-      const current = notice.settings(template, shop);
       if (role !== 'owner') throw new Error('只有店长可以订阅新单提醒');
-      if (!current || current.templateId !== event.templateId) throw new Error('提醒模板已变更，请刷新后重试');
-      await tx.collection('love_shops').doc(shop._id).update({ data: {
-        noticeOwner: openid, noticeTemplate: current.templateId
-      } });
-      return { ...current, active: true };
+      if (!matchesTemplate(event.templateId)) throw new Error('提醒模板已变更，请刷新后重试');
+      await subscribeOwner(tx, shop, openid);
+      return { ...notice.settings(template, shop), active: true };
     }
     if (event.action === 'saveSettings' || event.action === 'saveMenu') {
       if (role !== 'owner') throw new Error('只有店长可以布置小店');
-      const data = event.action === 'saveSettings' ? { settings: core.normalizeSettings(event.settings || {}, shop.settings) } : { catalog: core.validateMenu(event.items), menuRevision: core.catalogRevision };
+      const data = event.action === 'saveSettings'
+        ? { settings: core.normalizeSettings(event.settings || {}, shop.settings) }
+        : { catalog: core.validateMenu(event.items), menuRevision: core.catalogRevision };
       await tx.collection('love_shops').doc(shop._id).update({ data });
       return true;
-    }
-    if (event.action === 'createOrder') {
-      if (role !== 'guest') throw new Error('这份心愿单留给宝贝来点');
-      const draft = event.draft || {};
-      if (!/^[a-zA-Z0-9_-]{8,100}$/.test(draft.requestId || '')) throw new Error('小票编号有误，请重新提交');
-      const id = hash(uid + ':' + draft.requestId);
-      const previous = await doc(tx, 'love_orders', id);
-      if (previous) return { order: receipt(previous) };
-      const order = core.buildOrder(shop.catalog, draft, []);
-      order.number = String((shop.counter || 0) + 1).padStart(3, '0');
-      order.id = id;
-      const record = { ...order, shopId: shop._id, requesterId: uid };
-      if (subscribed) {
-        record.acceptRecipient = openid;
-        record.acceptTemplate = template.templateId;
-      }
-      await tx.collection('love_orders').doc(id).set({ data: record });
-      const current = notice.settings(template, shop);
-      const recipient = current && current.active && userId(shop.noticeOwner) === shop.ownerId ? shop.noticeOwner : '';
-      const data = { counter: (shop.counter || 0) + 1 };
-      if (recipient && !current.longTerm) data.noticeOwner = '';
-      await tx.collection('love_shops').doc(shop._id).update({ data });
-      return { order, recipient };
-    }
-    if (event.action === 'updateOrder') {
-      if (!/^[a-f0-9]{64}$/.test(event.id || '')) throw new Error('小票编号有误');
-      const order = await doc(tx, 'love_orders', event.id);
-      if (!order || order.shopId !== shop._id) throw new Error('找不到这张小票');
-      const updated = core.transition(order, event.status, role, event.message);
-      const data = { status: updated.status, reply: updated.reply, feedback: updated.feedback, updatedAt: updated.updatedAt };
-      let recipient = '';
-      if (updated.status === 'accepted') {
-        if (subscribed) {
-          await tx.collection('love_shops').doc(shop._id).update({ data: {
-            noticeOwner: openid, noticeTemplate: template.templateId
-          } });
-        }
-        if (template && order.acceptTemplate === template.templateId && order.acceptRecipient &&
-            order.requesterId === shop.guestId && userId(order.acceptRecipient) === shop.guestId) {
-          recipient = order.acceptRecipient;
-        }
-      }
-      if (order.acceptRecipient) data.acceptRecipient = '';
-      await tx.collection('love_orders').doc(event.id).update({ data });
-      return { order: receipt(updated), recipient };
     }
     throw new Error('暂时不支持这个操作');
   });
